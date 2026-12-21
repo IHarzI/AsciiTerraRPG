@@ -210,6 +210,7 @@ project "AsciiTerra_Tests"
 	location "GameCore/tests"
 	kind "ConsoleApp"
 	language "C++"
+	staticruntime "on"
 	cppdialect "C++17"
 
 	targetdir("bin/" .. outputdir)
