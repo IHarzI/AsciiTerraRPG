@@ -1,4 +1,5 @@
 #include <iostream>
+#include <AsciiTerra/AI/AStarPathfinder.h>
 #include <spiderNet.h>
 #include "spNetMETA.h"
 #include "Timer.h"
@@ -8,6 +9,7 @@ class CustomServer : public spnet::server_interface<ECustomMetaMSG>
 public:
 	CustomServer(uint16_t nPort) : spnet::server_interface<ECustomMetaMSG>(nPort)
 	{
+		srand(std::chrono::system_clock::now().time_since_epoch().count());
 		GenerateMap();
 		GenerateEnemies();
 	}
@@ -18,6 +20,14 @@ protected:
 		msg.header.id = ECustomMetaMSG::ServerAccept;
 		client->Send(msg);
 		return true;
+	}
+
+	void GiveRandomItemsOnStart(Player& playerInfo)
+	{
+		for (uint32 i = 0; i < rand() % 5; i++)
+		{
+			playerInfo.Inventory.AddItem(ItemTable[rand() % 5]);
+		};
 	}
 
 	//will modify playerInfo
@@ -50,11 +60,8 @@ protected:
 		playerInfo.SetMaxTurnActions(BaseTurnActions);
 		playerInfo.SetCurrentTurnActions(BaseTurnActions);
 
-		playerInfo.HP = 45;
-		for (uint32 i = 0; i < rand() % 5; i++)
-		{
-			playerInfo.Inventory.AddItem(ItemTable[rand() % 5]);
-		};
+		playerInfo.HP = PlayerDefaultMaxHP;
+		GiveRandomItemsOnStart(playerInfo);
 
 	}
 
@@ -137,6 +144,15 @@ protected:
 		std::vector<EnemyAction> enemyActions;
 		uint32 ActiveEnemyID = 0;
 		bool EnemyListDirt = false;
+		const uint8 blockedTiles[] = { ETileType::Water, ETileType::Hill };
+		const asct::ai::GridView pathGrid{
+			static_cast<int>(gameWorld.GameWorldMap.Width),
+			static_cast<int>(gameWorld.GameWorldMap.Height),
+			gameWorld.GameWorldMap.MapTiles.data(),
+			gameWorld.GameWorldMap.MapTiles.size(),
+			blockedTiles,
+			2
+		};
 		for (auto& Enemy : gameWorld.EnemyList)
 		{
 			if (Enemy.HP == 0)
@@ -193,65 +209,44 @@ protected:
 
 			uint32 LeftedAction = Enemy.MaxActions;
 
-			while (LeftedAction != 0)
+			while (LeftedAction != 0 && BestAttackCandidate != InvalidID)
 			{
 				EnemyAction action{};
 				action.EnemyID = ActiveEnemyID;
-				if (BestAttackCandidate != InvalidID)
-				{
-					DistanceToTarget = (TargetCoords - Enemy.Coords).Lenght();
-					auto xDisplacement = TargetCoords.x - Enemy.Coords.x;
-					auto yDisplacement = TargetCoords.y - Enemy.Coords.y;
-					// Move to Target
-					if (DistanceToTarget > 1)
-					{
-						if (matharz::abs(xDisplacement))
-						{
-							action.actionType = EnemyMove;
-							action.EnemyID = ActiveEnemyID;
-							action.ActionInfo[1] = 1 * xDisplacement > 0 ? 1 : -1;
-							TargetCoords -= action.ActionInfo[1];
-							gameWorld.MakeEnemyAction(Enemy, action);
-							enemyActions.push_back(action);
-							LeftedAction--;
-							continue;
-						}
-						else if (matharz::abs(yDisplacement))
-						{
-							action.actionType = EnemyMove;
-							action.EnemyID = ActiveEnemyID;
-							action.ActionInfo[2] = 1 * yDisplacement > 0 ? 1 : -1;
-							TargetCoords -= action.ActionInfo[2];
-							gameWorld.MakeEnemyAction(Enemy, action);
-							enemyActions.push_back(action);
-							LeftedAction--;
-							continue;
-						}
-						else
-						{
-							// Z component, no actions for now
-							// as there are no "levels of ground layer" on map yet
-						}
-					}
-					// Make Attack
-					else
-					{
-						action.actionType = EnemyBaseAttack;
-						action.EnemyID = ActiveEnemyID;
-						action.ActionInfo[1] = xDisplacement;
-						action.ActionInfo[2] = yDisplacement;
-						gameWorld.MakeEnemyAction(Enemy, action);
-						enemyActions.push_back(action);
-						LeftedAction--;
 
-					}
-				}
-				else
+				const int xDisplacement = TargetCoords.x - Enemy.Coords.x;
+				const int yDisplacement = TargetCoords.y - Enemy.Coords.y;
+				const int absX = xDisplacement < 0 ? -xDisplacement : xDisplacement;
+				const int absY = yDisplacement < 0 ? -yDisplacement : yDisplacement;
+
+				if ((absX <= 1 && absY <= 1) && (absX + absY > 0))
 				{
-					// Nothing to do, no more players/enemies to attack
-					// will procrastinate...
-					break;
+					action.actionType = EnemyBaseAttack;
+					action.ActionInfo[1] = static_cast<int16>(xDisplacement);
+					action.ActionInfo[2] = static_cast<int16>(yDisplacement);
+					gameWorld.MakeEnemyAction(Enemy, action);
+					enemyActions.push_back(action);
+					--LeftedAction;
+					continue;
 				}
+
+				const auto path = asct::ai::AStarPathfinder::FindPath(
+					pathGrid,
+					{ Enemy.Coords.x, Enemy.Coords.y },
+					{ TargetCoords.x, TargetCoords.y });
+
+				if (!path.Succeeded() || path.nodes.size() < 2)
+					break;
+
+				const auto& nextStep = path.nodes[1];
+				action.actionType = EnemyMove;
+				action.ActionInfo[1] = static_cast<int16>(nextStep.x - Enemy.Coords.x);
+				action.ActionInfo[2] = static_cast<int16>(nextStep.y - Enemy.Coords.y);
+				action.ActionInfo[3] = 0;
+
+				gameWorld.MakeEnemyAction(Enemy, action);
+				enemyActions.push_back(action);
+				--LeftedAction;
 			}
 
 			ActiveEnemyID++;		
@@ -363,11 +358,12 @@ protected:
 
 	void GenerateEnemies()
 	{
-		const uint32 EnemiesCount = rand() % 25;
+		const uint32 EnemiesCount = rand() % 30;
 		for (uint32 i = 0; i < EnemiesCount; i++)
 		{
 			gameWorld.EnemyList.push_back(EnemiesTable[rand() % EnemyTypeMaxCount]);
-			gameWorld.EnemyList.back().Coords = CoordVec{ (int16)(rand() % 25 + 1), (int16)(rand() % 25 + 1), 0 };
+			gameWorld.EnemyList.back().Coords = CoordVec{ (int16)(rand() % gameWorld.GameWorldMap.Width + 1), 
+				(int16)(rand() % gameWorld.GameWorldMap.Height+ 1), 0 };
 		}
 	}
 

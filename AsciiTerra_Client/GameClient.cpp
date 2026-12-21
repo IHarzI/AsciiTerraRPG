@@ -1,9 +1,13 @@
 #include <iostream>
+#include <vector>
+#include <AsciiTerra/AI/AStarPathfinder.h>
 #include <spiderNet.h>
 #include "spNetMETA.h"
 #include "Timer.h"
+#include "Containers/DynamirArray.h"
 
 using namespace spnet::Containers;
+
 
 static std::string repeat(unsigned times, char c) {
 	std::string result;
@@ -55,8 +59,8 @@ private:
 
 	bool IsEnemyListDirt = false;
 	bool IsPlayerDead = false;
-	bool key[11] = {false};
-	bool old_key[11] = {false};
+	bool key[12] = {false};
+	bool old_key[12] = {false};
 public:
 	// META Server
 	void PingServer()
@@ -213,7 +217,7 @@ public:
 			{
 				char GuideCharsBuff[200];
 				const uint32 spaceForTyleType = 15;
-				sprintf(GuideCharsBuff, "Tile type: %s %s| Tyle appereance: [%c]\n", TilesNames[i], repeat(spaceForTyleType - strlen(TilesNames[i]), ' ').c_str(), TilesTable[i].Appereance);
+				sprintf(GuideCharsBuff, "Tile type: %s %s| Tile appereance: [%c]\n", TilesNames[i], repeat(spaceForTyleType - strlen(TilesNames[i]), ' ').c_str(), TilesTable[i].Appereance);
 				GuideMapStr.append(GuideCharsBuff);
 			}
 			PrintString.append(GuideMapStr);
@@ -312,13 +316,83 @@ public:
 	{
 		if (Command == "ShowInventory")
 		{
-			CLIENT_MESSAGE("Your inventory: "); ShowPlayers();
+			CLIENT_MESSAGE("Your inventory: "); ShowInventory();
 		}
 		else if(Command == "ShowPlayer")
 		{
-			CLIENT_MESSAGE("Current players:"); ShowInventory();
+			CLIENT_MESSAGE("Current players:"); ShowPlayers();
 		};
 	}
+
+
+	// ------- AI PATH TEST END
+
+	void ShowAITestPath()
+	{
+		if (gameWorld.EnemyList.empty())
+		{
+			CLIENT_MESSAGE("No enemies available for pathfinding test.");
+			return;
+		}
+
+		const uint32 enemyID = static_cast<uint32>(rand() % gameWorld.EnemyList.size());
+		const Enemy& enemy = gameWorld.EnemyList[enemyID];
+		const CoordVec destination{
+			static_cast<int16>(rand() % gameWorld.GameWorldMap.Width),
+			static_cast<int16>(rand() % gameWorld.GameWorldMap.Height),
+			0
+		};
+
+		const uint8 blockedTiles[] = { ETileType::Water, ETileType::Hill };
+		const asct::ai::GridView grid{
+			static_cast<int>(gameWorld.GameWorldMap.Width),
+			static_cast<int>(gameWorld.GameWorldMap.Height),
+			gameWorld.GameWorldMap.MapTiles.data(),
+			gameWorld.GameWorldMap.MapTiles.size(),
+			blockedTiles,
+			2
+		};
+
+		const auto path = asct::ai::AStarPathfinder::FindPath(
+			grid,
+			{ enemy.Coords.x, enemy.Coords.y },
+			{ destination.x, destination.y });
+
+		char map[MapSizeMax];
+		for (uint32 y = 0; y < gameWorld.GameWorldMap.Height; ++y)
+		{
+			for (uint32 x = 0; x < gameWorld.GameWorldMap.Width; ++x)
+			{
+				const uint32 index = x + y * gameWorld.GameWorldMap.Width;
+				const uint8 tileID = gameWorld.GameWorldMap.MapTiles[index];
+				map[index] = TilesTable[tileID].Appereance;
+			}
+		}
+
+		if (path.Succeeded())
+		{
+			for (const auto& point : path.nodes)
+				map[point.x + point.y * gameWorld.GameWorldMap.Width] = '*';
+		}
+		else
+		{
+			CLIENT_MESSAGE("No path found for the selected enemy.");
+		}
+
+		map[destination.x + destination.y * gameWorld.GameWorldMap.Width] = 'F';
+		if (grid.IsInside({ enemy.Coords.x, enemy.Coords.y }))
+			map[enemy.Coords.x + enemy.Coords.y * gameWorld.GameWorldMap.Width] = 'S';
+
+		std::string output = "\n -----TestAIMAP: \n";
+		for (uint32 y = 0; y < gameWorld.GameWorldMap.Height; ++y)
+		{
+			output.append(&map[y * gameWorld.GameWorldMap.Width], gameWorld.GameWorldMap.Width);
+			output.append("\n");
+		}
+		output.append("------ TESTAIMapEnd\n");
+		std::cout << output;
+	}
+
 
 	void UpdatePlayer()
 	{
@@ -340,6 +414,7 @@ public:
 
 				key[9] = GetAsyncKeyState('?') & 0x8000;
 				key[10] = GetAsyncKeyState('M') & 0x8000;
+				key[11] = GetAsyncKeyState('L') & 0x8000;
 			}
 
 			if (key[0] && !old_key[0]) { PingServer(); CLIENT_MESSAGE("PingButton pressed");		};
@@ -350,13 +425,14 @@ public:
 			if (key[10] && !old_key[10]) { CLIENT_MESSAGE("Map: "); ShowMap(); };
 			if (key[9] && !old_key[9]) { std::string Command; std::cin >> Command; ParseCommand(Command);};
 
+			if (key[11] && !old_key[11]) { CLIENT_MESSAGE("Test AI Path:"); ShowAITestPath(); };
 
 			if (key[5] && !old_key[5]) MakeActionApprove({ Move, PlayerID, {0,0,-1,0} });
 			if (key[6] && !old_key[6]) MakeActionApprove({ Move, PlayerID, {0,0,1,0} });
 			if (key[7] && !old_key[7]) MakeActionApprove({ Move, PlayerID, {0,-1,0,0} });
 			if (key[8] && !old_key[8]) MakeActionApprove({ Move, PlayerID, {0,1,0,0} });
 
-			for (int i = 0; i < 10; i++) old_key[i] = key[i];
+			for (int i = 0; i < 12; i++) old_key[i] = key[i];
 
 			if (IsConnected())
 			{
@@ -591,4 +667,4 @@ int main()
 	c.run();
 
 	return 0;
-}
+};
