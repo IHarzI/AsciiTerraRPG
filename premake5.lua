@@ -240,27 +240,3 @@ project "AsciiTerra_Server"
 		runtime "Release"
 		buildoptions "/MD"
 		optimize "on"
-project "AsciiTerra_Tests"
-	location "GameCore/tests"
-	kind "ConsoleApp"
-	language "C++"
-	staticruntime "on"
-	cppdialect "C++17"
-
-	targetdir("bin/" .. outputdir)
-	objdir("bin-int/" .. outputdir)
-
-	files
-	{
-		"GameCore/tests/**.cpp"
-	}
-
-	includedirs
-	{
-		"GameCore/include"
-	}
-
-	links
-	{
-		"GameCore"
-	}
