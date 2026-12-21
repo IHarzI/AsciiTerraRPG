@@ -84,6 +84,39 @@ project "GameCore"
 		"GameCore/include"
 	}
 
+		filter "system:windows"
+	
+		staticruntime "On"
+		systemversion "latest"
+		buildoptions "/MD"
+
+		defines 
+		{
+			"BUILD_PLATFORM_WINDOWS"
+		}
+
+	filter "system:linux"
+		staticruntime "On"
+		systemversion "latest"
+		buildoptions "/MD"
+		defines 
+		{
+			"BUILD_PLATFORM_LINUX"
+		}
+
+	filter "configurations:Debug"
+		defines "_SPNET_DEBUG"
+		runtime "Debug"
+		buildoptions "/MD"
+		symbols "on"
+		optimize "off"
+	
+	filter "configurations:Release"
+		defines "_SPNET_RELEASE"
+		runtime "Release"
+		buildoptions "/MD"
+		optimize "on"
+
 project "AsciiTerra_Client"
 		location "AsciiTerra_Client"
 		kind "ConsoleApp"
@@ -164,6 +197,7 @@ project "AsciiTerra_Server"
 
 		includedirs 
 		{	
+			"GameCore/include",
 			"SpNetCommon/src",
 			"SpNetCommon/vendor/asio/include"
 		}
