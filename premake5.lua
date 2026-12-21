@@ -63,6 +63,27 @@ project "SpNetCommon"
 		buildoptions "/MD"
 		optimize "on"
 
+project "GameCore"
+	location "GameCore"
+	kind "StaticLib"
+	language "C++"
+	staticruntime "on"
+	cppdialect "C++17"
+
+	targetdir("bin/" .. outputdir)
+	objdir("bin-int/" .. outputdir)
+
+	files
+	{
+		"GameCore/include/**.h",
+		"GameCore/src/**.cpp"
+	}
+
+	includedirs
+	{
+		"GameCore/include"
+	}
+
 project "AsciiTerra_Client"
 		location "AsciiTerra_Client"
 		kind "ConsoleApp"
@@ -81,12 +102,16 @@ project "AsciiTerra_Client"
 
 		includedirs 
 		{	
+			"GameCore/include",
 			"SpNetCommon/src",
 			"SpNetCommon/vendor/asio/include"
 		}
 
-		links 
-		{"SpNetCommon"}
+		links
+		{
+			"SpNetCommon",
+			"GameCore"
+		}
 
 	filter "system:windows"
 	
@@ -143,8 +168,11 @@ project "AsciiTerra_Server"
 			"SpNetCommon/vendor/asio/include"
 		}
 
-		links 
-		{"SpNetCommon"}
+		links
+		{
+			"SpNetCommon",
+			"GameCore"
+		}
 
 	filter "system:windows"
 	
@@ -178,3 +206,26 @@ project "AsciiTerra_Server"
 		runtime "Release"
 		buildoptions "/MD"
 		optimize "on"
+project "AsciiTerra_Tests"
+	location "GameCore/tests"
+	kind "ConsoleApp"
+	language "C++"
+	cppdialect "C++17"
+
+	targetdir("bin/" .. outputdir)
+	objdir("bin-int/" .. outputdir)
+
+	files
+	{
+		"GameCore/tests/**.cpp"
+	}
+
+	includedirs
+	{
+		"GameCore/include"
+	}
+
+	links
+	{
+		"GameCore"
+	}

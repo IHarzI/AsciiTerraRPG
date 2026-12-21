@@ -1,4 +1,6 @@
 #include <iostream>
+#include <vector>
+#include <AsciiTerra/AI/AStarPathfinder.h>
 #include <spiderNet.h>
 #include "spNetMETA.h"
 #include "Timer.h"
@@ -6,114 +8,6 @@
 
 using namespace spnet::Containers;
 
-template <typename ValueT, size_t ArraySize>
-struct FixedStack
-{
-	FixedStack() : InternalStorage(ArraySize)
-	{};
-
-	FixedStack(FixedStack& OtherStack) : InternalStorage(std::move(OtherStack.InternalStorage)), ElementsInside(OtherStack.ElementsInside)
-	{};
-
-	FixedStack(FixedStack&& OtherStack) : InternalStorage(std::move(OtherStack.InternalStorage)), ElementsInside(OtherStack.ElementsInside)
-	{};
-
-	FixedStack& operator=(FixedStack& OtherStack) { InternalStorage = std::move(OtherStack.InternalStorage); ElementsInside = OtherStack.ElementsInside; return *this; };
-	FixedStack& operator=(FixedStack&& OtherStack) { InternalStorage = std::move(OtherStack.InternalStorage); ElementsInside = OtherStack.ElementsInside;  return *this;};
-
-	RingBufferImplementation::RingBuffer<ValueT> InternalStorage;
-	size_t ElementsInside = 0;
-
-	inline ValueT& operator[](size_t index) { assert(index < ArraySize); return InternalStorage[index]; }
-	inline const ValueT& operator[](size_t index) const { assert(index < ArraySize); return InternalStorage[index]; }
-
-	bool Contains(const ValueT& Value) const
-	{
-		return InternalStorage.Contains(Value);
-	}
-
-	// Comparator should take (ValueT lhs, ValueT rhs) and return true, if it's equal
-	template <typename Comparator>
-	bool Contains(const ValueT& Value) const
-	{
-		return InternalStorage.Contains<Comparator>(Value);
-	}
-
-	// Comparator should take (ValueT lhs, ValueT rhs) and return true, if it's equal
-	template <typename Comparator>
-	ValueT& Find(const ValueT& Value)
-	{
-		return InternalStorage.Find<Comparator>(Value);
-	}
-
-	// Comparator should take (ValueT lhs, ValueT rhs) and return index, if found this valud, or InvalidID(max uint32) if not
-	template<typename Comparator>
-	unsigned int FindIndex(const ValueT& Value)
-	{
-		return InternalStorage.FindIndex<Comparator>(Value);
-	}
-
-	ValueT& GetHead()
-	{
-		return *InternalStorage.PeekFront();
-	}
-
-	const ValueT& GetHead() const
-	{
-		return *InternalStorage.PeekFront();
-	}
-
-	ValueT& GetBack()
-	{
-		return *InternalStorage.PeekBack();
-	}
-
-	const ValueT& GetBack() const
-	{
-		return *InternalStorage.PeekBack();
-	}
-
-	size_t Push(ValueT Value)
-	{
-		assert(ElementsInside < ArraySize);
-		ElementsInside++;
-		return InternalStorage.PushBack(Value);
-	}
-
-	ValueT& LookAtRawIndex(size_t index) 
-	{
-		return *(InternalStorage.data() + index);
-	}
-
-	const ValueT& LookAtRawIndex(size_t index) const
-	{
-		return *InternalStorage.LookAtIndex(index);
-	}
-
-	ValueT Pop()
-	{
-		if (empty())
-			return {};
-		ElementsInside--;
-		return InternalStorage.PopFront();
-	}
-
-	bool empty() const
-	{
-		return ElementsInside < 1;
-	}
-
-	inline constexpr ValueT* data() noexcept { return InternalStorage.data(); };
-	inline constexpr const ValueT* data() const noexcept { return InternalStorage.data(); };
-
-	inline constexpr ValueT* begin()	const { return InternalStorage.begin(); };
-	inline constexpr ValueT* end()	const { return InternalStorage.end(); };
-
-	inline constexpr ValueT* begin() { return InternalStorage.begin(); };
-	inline constexpr ValueT* end() { return InternalStorage.end(); };
-
-	inline constexpr size_t size() const { return ElementsInside; };
-};
 
 static std::string repeat(unsigned times, char c) {
 	std::string result;
@@ -430,260 +324,75 @@ public:
 		};
 	}
 
-	// ----- AI PATH TEST
-
-
-	float AIPathCalculcateHeuristics(const SearchPathNode& A, const SearchPathNode& B)
-	{
-		// sqrt((x2-x1)^2+(y2-y1)^2)
-		return matharz::sqrt((B.coords.x - A.coords.x) * (B.coords.x - A.coords.x) + (B.coords.y - A.coords.y) * (B.coords.y - A.coords.y));
-	}
-
-	//return full way path from start point to destination
-	void ReconstructAIPath(FixedStack<SearchPathNode, MapSizeMax>& WayToDestination, CoordVec StartPoint, SearchPathNode DestinationNode, const FixedStack<SearchPathNode, MapSizeMax>& ClosedListFromPathSearch)
-	{
-		if (DestinationNode.coords == StartPoint)
-		{
-			WayToDestination.Push(DestinationNode);
-			return;
-		}
-
-		if (ClosedListFromPathSearch.empty())
-		{
-			return;
-		}
-
-		WayToDestination.Push(DestinationNode);
-		uint16 NextNodeIndexOnPath = DestinationNode.ParentNodeIDInClosedList;
-		while (NextNodeIndexOnPath != InvalidMapIndex)
-		{
-			WayToDestination.Push(ClosedListFromPathSearch.LookAtRawIndex(NextNodeIndexOnPath));
-			NextNodeIndexOnPath = WayToDestination.GetBack().ParentNodeIDInClosedList;
-		}
-
-		return;
-	}
-
-	struct SearchPathNodeComparator {
-		bool operator()(const SearchPathNode& a, const SearchPathNode& b) const {
-			// Return true if 'a' should come BEFORE 'b'
-			// Example for descending order:
-			return a.coords == b.coords;
-		}
-	};
-
-	const Tile GetMapTile(const CoordVec TileCoords) const
-	{
-		const uint8 Tile = gameWorld.GameWorldMap.MapTiles[TileCoords.x + TileCoords.y * gameWorld.GameWorldMap.Width];
-		return TilesTable[Tile];
-	}
-
-	bool IsTileBlocked(const uint32 EnemyID, const CoordVec TileCoords) const
-	{
-		const Tile Tile = GetMapTile(TileCoords);
-		if (Tile.Type == ETileType::Water || Tile.Type == ETileType::Hill)
-			return true;
-
-		return false;
-	}
-
-	bool IsCoordsValid(const CoordVec TileCoords) const
-	{
-		const bool XValid = TileCoords.x >= 0 && TileCoords.x <= gameWorld.GameWorldMap.Width;
-		const bool YValid = TileCoords.y >= 0 && TileCoords.y <= gameWorld.GameWorldMap.Height;
-		return XValid && YValid;
-	}
-
-	FixedStack<SearchPathNode, MapSizeMax> AISearchPath(uint32 EnemyID, CoordVec Destination)
-	{
-		FixedStack<SearchPathNode, MapSizeMax> AIPath;
-		Enemy Enemy = gameWorld.EnemyList[EnemyID];
-
-		unsigned char CellList[gameWorld.GameWorldMap.Height][gameWorld.GameWorldMap.Width];
-		//Should not be more than 256
-		FixedStack<SearchPathNode, MapSizeMax> OpenList;
-		FixedStack<SearchPathNode, MapSizeMax> ClosedList;
-
-		OpenList.Push({ Enemy.Coords, InvalidCoord,InvalidMapIndex,0,0,0 });
-		SearchPathNode currentNode = OpenList.GetHead();
-		const bool DebugPrint = true;
-		while (!(OpenList.empty()))
-		{
-			if (DebugPrint)
-			{
-				char Map[MapSizeMax];
-				std::memset(Map, '-', MapSizeMax);
-				for (uint32 ID= 0;ID<OpenList.size();ID++)
-				{
-					SearchPathNode& Node = OpenList[ID];
-					Map[Node.coords.x + Node.coords.y * gameWorld.GameWorldMap.Width] = '^';
-				}
-				for (uint32 ID = 0; ID < ClosedList.size(); ID++)
-				{
-					SearchPathNode& Node = ClosedList[ID];
-					Map[Node.coords.x + Node.coords.y * gameWorld.GameWorldMap.Width] = 'x';
-				}
-				Map[Destination.x + Destination.y * gameWorld.GameWorldMap.Width] = 'F';
-				Map[Enemy.Coords.x + Enemy.Coords.y * gameWorld.GameWorldMap.Width] = 'S';
-				std::string StringToPrint;
-				StringToPrint.append("\n -----ShowProgressAIPathSearch: \n");
-				for (uint16 YLineToPrint = 0; YLineToPrint < gameWorld.GameWorldMap.Height; YLineToPrint++)
-				{
-					StringToPrint.append((const char*)&Map[YLineToPrint* gameWorld.GameWorldMap.Width], gameWorld.GameWorldMap.Width);
-					StringToPrint.append("\n");
-				}
-				StringToPrint.append("------ ShowProgressAIPathSearch\n");
-				std::cout << StringToPrint;
-			}
-
-
-			if (currentNode.coords == Destination)
-			{
-				ReconstructAIPath(AIPath, Enemy.Coords, currentNode, ClosedList);
-				break;
-			};
-			const bool UseSearchLowestFCost = true;
-
-			if (!UseSearchLowestFCost)
-			{
-				currentNode = OpenList.Pop();
-			}
-			else
-			{
-				uint16 BestNodeIndex = InvalidMapIndex;
-				// find node with lowest F
-				for (uint16 SearchIndex = 0; SearchIndex < OpenList.size(); SearchIndex++)
-				{
-					if (BestNodeIndex == InvalidMapIndex)
-					{
-						BestNodeIndex = SearchIndex;
-						continue;
-					}
-
-					if (OpenList[SearchIndex].F < OpenList[BestNodeIndex].F)
-					{
-						BestNodeIndex = SearchIndex;
-					}
-				}
-
-				// If invalid, something veery wrong here
-				if (BestNodeIndex == InvalidMapIndex)
-				{
-					break;
-				}
-				
-				if (OpenList.size() > 1)
-				{
-					//if head
-					if (BestNodeIndex == (OpenList.size() - 1))
-					{
-						currentNode = OpenList.Pop();
-					}
-					else
-					{
-						currentNode = OpenList[BestNodeIndex];
-						OpenList[BestNodeIndex] = OpenList.Pop();
-					}
-				}
-				else
-				{
-					currentNode = OpenList.Pop();
-				}
-			}
-			const uint32 PushedNodeID = ClosedList.Push(currentNode);
-			const uint16 CurrentNodeIdInClosedList = PushedNodeID == InvalidID ? InvalidMapIndex : PushedNodeID;
-			for (unsigned int NeighborIndex = 0; NeighborIndex < 8; NeighborIndex++)
-			{
-				const CoordVec Directions[8] =
-				{
-					{-1,-1,0}, {0,-1,0}, {1,-1,0},
-					{-1,0,0},			{1,0,0},
-					(-1,1,0),  {0,1,0}, {1,1,0}
-				};
-
-				const CoordVec NeighborTileCoord = currentNode.coords + Directions[NeighborIndex];
-				if (!IsCoordsValid(NeighborTileCoord))
-					continue;
-
-				SearchPathNode NeighborNode = { NeighborTileCoord ,currentNode.coords,CurrentNodeIdInClosedList,InvalidDistance,InvalidDistance,InvalidDistance };
-
-				const bool TileBlocked = IsTileBlocked(EnemyID, NeighborTileCoord);
-				if (TileBlocked || ClosedList.Contains<SearchPathNodeComparator>(NeighborNode))
-					continue;
-
-				const float TentativeG = currentNode.G + NeighborNode.coords.DistanceTo(currentNode.coords);
-				NeighborNode.G = TentativeG;
-				NeighborNode.H = AIPathCalculcateHeuristics(NeighborNode, { Destination,{},0,0,0 });
-				NeighborNode.F = NeighborNode.G + NeighborNode.H;
-
-				if (!OpenList.Contains<SearchPathNodeComparator>(NeighborNode))
-					OpenList.Push(NeighborNode);
-				else
-				{
-					SearchPathNode& OpenListNeigbor = OpenList.Find<SearchPathNodeComparator>(NeighborNode);
-					if (OpenListNeigbor.G > TentativeG)
-					{
-						OpenListNeigbor = NeighborNode;
-					}
-				}
-			}
-		}
-
-		/*
-		while open_list is not empty:
-	current = node in open_list with the lowest f score
-	if current == goal:
-		return reconstruct_path(current)
-open_list.remove(current)
-	closed_list.append(current)
-for each neighbor of current:
-		if neighbor in closed_list or neighbor is blocked:
-			continue
-tentative_g = current.g + distance(current, neighbor)
-		if neighbor not in open_list:
-			open_list.append(neighbor)
-		elif tentative_g >= neighbor.g:
-			continue
-neighbor.parent = current
-		neighbor.g = tentative_g
-		neighbor.h = heuristic(neighbor, goal)
-		neighbor.f = neighbor.g + neighbor.h
-		*/
-
-		return AIPath;
-	}
 
 	// ------- AI PATH TEST END
 
 	void ShowAITestPath()
 	{
-		const uint32 RandIDEnemy = rand() % gameWorld.EnemyList.size();
-		Enemy EnemyStart = gameWorld.EnemyList[RandIDEnemy];
-		const CoordVec DestinationTest{ 
-			(int16)(rand() % gameWorld.GameWorldMap.Width + 1),
-			(int16)(rand() % gameWorld.GameWorldMap.Height + 1),
-			0};
-		FixedStack<SearchPathNode, MapSizeMax> TestWay = std::move(AISearchPath(RandIDEnemy, 
-			DestinationTest));
-		char Map[MapSizeMax];
-		std::memset(Map, '-', MapSizeMax);
-		while (!TestWay.empty())
+		if (gameWorld.EnemyList.empty())
 		{
-			SearchPathNode Node = TestWay.Pop();
-			Map[Node.coords.x + gameWorld.GameWorldMap.Width * Node.coords.y] = '^';
-		};
-		Map[DestinationTest.x + DestinationTest.y * gameWorld.GameWorldMap.Width] = 'F';
-		Map[EnemyStart.Coords.x + EnemyStart.Coords.y * gameWorld.GameWorldMap.Width] = 'S';
-		std::string StringToPrint;
-		StringToPrint.append("\n -----TestAIMAP: \n");
-		for (uint16 YLineToPrint = 0; YLineToPrint < gameWorld.GameWorldMap.Height; YLineToPrint++)
-		{
-			StringToPrint.append((const char*)&Map[YLineToPrint* gameWorld.GameWorldMap.Width], gameWorld.GameWorldMap.Width);
-			StringToPrint.append("\n");
+			CLIENT_MESSAGE("No enemies available for pathfinding test.");
+			return;
 		}
-		StringToPrint.append("------ TESTAIMapEnd\n");
-		std::cout << StringToPrint;
+
+		const uint32 enemyID = static_cast<uint32>(rand() % gameWorld.EnemyList.size());
+		const Enemy& enemy = gameWorld.EnemyList[enemyID];
+		const CoordVec destination{
+			static_cast<int16>(rand() % gameWorld.GameWorldMap.Width),
+			static_cast<int16>(rand() % gameWorld.GameWorldMap.Height),
+			0
+		};
+
+		const uint8 blockedTiles[] = { ETileType::Water, ETileType::Hill };
+		const asct::ai::GridView grid{
+			static_cast<int>(gameWorld.GameWorldMap.Width),
+			static_cast<int>(gameWorld.GameWorldMap.Height),
+			gameWorld.GameWorldMap.MapTiles.data(),
+			gameWorld.GameWorldMap.MapTiles.size(),
+			blockedTiles,
+			2
+		};
+
+		const auto path = asct::ai::AStarPathfinder::FindPath(
+			grid,
+			{ enemy.Coords.x, enemy.Coords.y },
+			{ destination.x, destination.y });
+
+		char map[MapSizeMax];
+		for (uint32 y = 0; y < gameWorld.GameWorldMap.Height; ++y)
+		{
+			for (uint32 x = 0; x < gameWorld.GameWorldMap.Width; ++x)
+			{
+				const uint32 index = x + y * gameWorld.GameWorldMap.Width;
+				const uint8 tileID = gameWorld.GameWorldMap.MapTiles[index];
+				map[index] = TilesTable[tileID].Appereance;
+			}
+		}
+
+		if (path.Succeeded())
+		{
+			for (const auto& point : path.nodes)
+				map[point.x + point.y * gameWorld.GameWorldMap.Width] = '*';
+		}
+		else
+		{
+			CLIENT_MESSAGE("No path found for the selected enemy.");
+		}
+
+		map[destination.x + destination.y * gameWorld.GameWorldMap.Width] = 'F';
+		if (grid.IsInside({ enemy.Coords.x, enemy.Coords.y }))
+			map[enemy.Coords.x + enemy.Coords.y * gameWorld.GameWorldMap.Width] = 'S';
+
+		std::string output = "\n -----TestAIMAP: \n";
+		for (uint32 y = 0; y < gameWorld.GameWorldMap.Height; ++y)
+		{
+			output.append(&map[y * gameWorld.GameWorldMap.Width], gameWorld.GameWorldMap.Width);
+			output.append("\n");
+		}
+		output.append("------ TESTAIMapEnd\n");
+		std::cout << output;
 	}
+
 
 	void UpdatePlayer()
 	{
